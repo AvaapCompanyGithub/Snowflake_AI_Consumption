@@ -229,10 +229,17 @@ ai_credit_rate = ai_rate_global if ai_routing == "global" else ai_rate_regional
 
 # Services billed in Platform Credits; everything else is billed in AI Credits.
 PLATFORM_CREDIT_SERVICES = {"Cortex Analyst"}  # standalone Analyst API (legacy pricing)
+# Always billed at the regional AI Credit rate, even with global routing, because search
+# indexes are served in the account's own region.
+REGIONAL_RATE_SERVICES = {"Cortex Search"}
 
 
 def rate_for(service: str) -> float:
-    return platform_rate if service in PLATFORM_CREDIT_SERVICES else ai_credit_rate
+    if service in PLATFORM_CREDIT_SERVICES:
+        return platform_rate
+    if service in REGIONAL_RATE_SERVICES:
+        return ai_rate_regional
+    return ai_credit_rate
 
 
 def pricing_text() -> str:
@@ -242,7 +249,8 @@ def pricing_text() -> str:
     else:
         routing = f"{ai_routing} routing, CORTEX_ENABLED_CROSS_REGION = {cross_region}"
     return (
-        f"Costs use ${ai_credit_rate:,.2f} per AI Credit ({routing}) and "
+        f"Costs use ${ai_credit_rate:,.2f} per AI Credit ({routing}), "
+        f"${ai_rate_regional:,.2f} for Cortex Search (always the regional rate) and "
         f"${platform_rate:,.2f} per Platform Credit for the Cortex Analyst API, from config.json."
     )
 
@@ -1460,10 +1468,10 @@ def _unlimited_spend(names: tuple, since_utc: str) -> pd.DataFrame:
 def quota_status_section(fqn: str) -> None:
     now_utc = pd.Timestamp.now(tz="UTC")
     day_start = now_utc.normalize()
-    # The quota's weekly cycle starts on Sunday (UTC). That's set by Snowflake, so it
-    # deliberately ignores config week_start, which only moves the Week to Date range.
-    # (dayofweek: Monday=0 ... Sunday=6)
-    week_start = day_start - pd.Timedelta(days=(day_start.dayofweek + 1) % 7)
+    # The quota's weekly cycle follows the ISO week and resets Monday 00:00 UTC (Sunday
+    # evening in the US). Snowflake sets this and it can't be changed, so it ignores config
+    # week_start, which only moves the Week to Date range. (weekday(): Monday=0 ... Sunday=6)
+    week_start = day_start - pd.Timedelta(days=day_start.weekday())
     month_start = day_start.replace(day=1)
     fetch_start = min(week_start, month_start)  # a week can start in the previous month
     # End date is tomorrow so today's spend is always included, whether the method
