@@ -13,7 +13,7 @@ The date range and KPI cards sit at the top; everything else is in tabs:
 | Overview | Credits by service, service distribution, credit summary, daily trend |
 | Users | Top users by AI credits, in total and per service |
 | Efficiency | Cost per request by service and by user (request units are labelled per service); the user panels show the top `top_users` unless "Show all" is ticked |
-| Quota | Each user's spend against the quota's monthly, weekly and daily limits (UTC cycles; weeks start Sunday), read from the quota itself. Shown when `quota_fqn` is set in `config.json` (with a warning if the quota can't be read), or when the default quota exists |
+| Quota | Each user's spend against the quota's monthly, weekly and daily limits (UTC cycles; weeks start Monday), read from the quota itself. Shown when `quota_fqn` is set in `config.json` (with a warning if the quota can't be read), or when the default quota exists |
 | Admin | Change the quota's limits and blocking setting. Shown only to users listed in `quota_admins`, and only when the Quota tab is shown |
 
 Services covered: Cortex Agents, AI Functions (includes AISQL), Cortex Analyst, Cortex Search,
@@ -35,8 +35,12 @@ Quota stay in credits.
   `ANY_REGION`, `AWS_GLOBAL`, `GCP_GLOBAL` or `AZURE_GLOBAL` uses `ai_credit_rate_global`; anything
   else (`DISABLED`, a region group such as `AWS_US`) uses `ai_credit_rate_regional`. If the setting
   can't be read, the regional rate is used and the page says so.
+- Cortex Search always uses `ai_credit_rate_regional`, because Snowflake bills it at the regional rate
+  whatever the routing setting.
 - The standalone Cortex Analyst API is still billed in Platform Credits, so Cortex Analyst uses
   `platform_credit_rate`. Analyst called by Cortex Agents is counted under Cortex Agents.
+  Standalone means a custom app calls Cortex Analyst directly, instead of through an agent. Snowflake
+  treats this as legacy pricing and recommends agents, so the amount is usually small.
 - Set the rates to your contracted prices; contract discounts are not applied by the app. If a rate is
   missing or invalid, the app uses the list price shown below and shows a warning.
 
@@ -66,7 +70,7 @@ Quota stay in credits.
 
 ## Privileges
 The app runs as its owner role (`execute_as: OWNER`), which needs:
-- `IMPORTED PRIVILEGES` on database `SNOWFLAKE`
+- `IMPORTED PRIVILEGES` on database `SNOWFLAKE` (granted in `PREPARE.sql`)
 - `MONITOR` on AI gateway `SNOWFLAKE` (for `AI_GATEWAY_USAGE_HISTORY`; without it the usage queries fail;
   granted in `AI_SECURITY.sql`)
 - the VIEWER role on the quota for the Quota tab, and the ADMIN role for the Admin tab:
@@ -77,7 +81,7 @@ The app runs as its owner role (`execute_as: OWNER`), which needs:
 | Key | Required | Meaning |
 |---|---|---|
 | `default_date_range` | no | Initial range: `TODAY`, `WTD`, `MTD`, `QTD` or `YTD` |
-| `week_start` | no | First day of the week for the Week to Date range, e.g. `SUNDAY` or `MONDAY`. Default `SUNDAY`. The Quota tab's weekly cycle always starts Sunday (set by Snowflake) |
+| `week_start` | no | First day of the week for the Week to Date range, e.g. `SUNDAY` or `MONDAY`. Default `SUNDAY`. The Quota tab's weekly cycle always starts Monday 00:00 UTC, which is Sunday evening in the US (set by Snowflake) |
 | `quota_fqn` | no | Quota to report on, as `DB.SCHEMA.NAME`. Default `UTIL_DB.COSTS.AI_QUOTA`. When set, the Quota tab always shows and reports any read failure; the default quota is hidden if it can't be found |
 | `quota_url` | no | Direct https link to the quota page; overrides the link built from `quota_fqn` |
 | `quota_admins` | no | Snowflake usernames allowed to use the Admin tab, e.g. `["LMANCINI"]`. Empty or missing means no Admin tab |
@@ -91,11 +95,15 @@ Other keys in `config.json` are ignored by this app.
 
 ## Setup scripts
 Run once, in this order. They are not deployed with the app.
-1. `AI Consumption/AI_SECURITY.sql` (as SECURITYADMIN and ACCOUNTADMIN) creates the `AI_USER` role,
+1. `AI Consumption/PREPARE.sql` (as SYSADMIN and ACCOUNTADMIN) creates `UTIL_DB` with managed access schemas
+   `COSTS` and `STREAMLIT`, and the warehouses `REPORTS_WH` and `AI_WH`. It also lets SYSADMIN read
+   `SNOWFLAKE.ACCOUNT_USAGE` (`IMPORTED PRIVILEGES`), create quotas and use the app's compute pool.
+   The warehouses are X-Small Gen2 with up to 5 clusters; adjust them for each customer. On Standard
+   edition, set `MAX_CLUSTER_COUNT` to 1 and remove `ENABLE_QUERY_ACCELERATION` (both need Enterprise).
+2. `AI Consumption/AI_SECURITY.sql` (as SECURITYADMIN and ACCOUNTADMIN) creates the `AI_USER` role,
    removes AI access from PUBLIC and gives it to `AI_USER`, and grants SYSADMIN, the app's owner role,
-   `MONITOR ON AI GATEWAY SNOWFLAKE` so the app can read AI Gateway usage. `IMPORTED PRIVILEGES` on
-   database `SNOWFLAKE` is granted outside these scripts.
-2. `AI Consumption/QUOTA.sql` (as SYSADMIN) creates the quota `UTIL_DB.COSTS.AI_QUOTA` (if it doesn't
+   `MONITOR ON AI GATEWAY SNOWFLAKE` so the app can read AI Gateway usage.
+3. `AI Consumption/QUOTA.sql` (as SYSADMIN) creates the quota `UTIL_DB.COSTS.AI_QUOTA` (if it doesn't
    exist) and sets its exclusions, limits, tracked services, alert thresholds, admin email and blocking.
 
 ## Deploying
